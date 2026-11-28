@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TV IPTV Player</title>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; outline: none; }
+    body {
+      background: #0d1117;
+      color: #f0f6fc;
+      font-family: Arial, Helvetica, sans-serif;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 24px;
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+    }
+    .brand { font-size: 20px; font-weight: bold; color: #58a6ff; }
+    .btn {
+      background: #21262d;
+      color: #f0f6fc;
+      border: 2px solid transparent;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    .btn:focus, .btn.focused {
+      border-color: #58a6ff;
+      background: #1f6feb;
+      transform: scale(1.03);
+    }
+    .main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      height: calc(100vh - 64px);
+    }
+    .sidebar {
+      background: #161b22;
+      border-right: 1px solid #30363d;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .channel-item {
+      padding: 14px 16px;
+      border-radius: 8px;
+      background: #0d1117;
+      border: 2px solid transparent;
+      font-size: 17px;
+      cursor: pointer;
+      transition: transform 0.12s ease;
+    }
+    .channel-item:focus, .channel-item.focused {
+      border-color: #2ea043;
+      background: #1b2b20;
+      transform: scale(1.02);
+    }
+    .channel-item.active {
+      border-left: 5px solid #58a6ff;
+    }
+    .player-area {
+      position: relative;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #000;
+    }
+    .status-badge {
+      position: absolute;
+      top: 16px;
+      right: 16px;
+      background: rgba(13, 17, 23, 0.85);
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-size: 14px;
+      border: 1px solid #30363d;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.85);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 90%;
+      max-width: 540px;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 12px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .modal h2 { font-size: 22px; margin-bottom: 4px; }
+    .modal label { font-size: 14px; color: #8b949e; }
+    .modal input {
+      width: 100%;
+      padding: 12px;
+      border-radius: 8px;
+      border: 2px solid #30363d;
+      background: #0d1117;
+      color: #fff;
+      font-size: 16px;
+    }
+    .modal input:focus { border-color: #58a6ff; }
+    .modal-actions { display: flex; gap: 12px; justify-content: flex-end; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">ANDROID TV IPTV PLAYER</div>
+    <button id="openSettingsBtn" class="btn focusable">Hesap / M3U Ayarları</button>
+  </div>
+
+  <div class="main">
+    <div id="channelList" class="sidebar"></div>
+    <div class="player-area">
+      <video id="videoPlayer" controls autoplay playsinline></video>
+      <div id="statusBadge" class="status-badge">Hazır</div>
+    </div>
+  </div>
+
+  <div id="settingsModal" class="modal-backdrop">
+    <div class="modal">
+      <h2>IPTV Bağlantı Ayarları</h2>
+      <label>Xtream Host (örn: http://panel-adresi:8080)</label>
+      <input id="xtreamHost" type="text" placeholder="http://ornek-sunucu:8080" class="focusable" />
+      <label>Kullanıcı Adı</label>
+      <input id="xtreamUser" type="text" placeholder="kullanici" class="focusable" />
+      <label>Şifre</label>
+      <input id="xtreamPass" type="password" placeholder="sifre" class="focusable" />
+      <label>Veya Doğrudan M3U URL</label>
+      <input id="directM3u" type="text" placeholder="https://.../playlist.m3u8" class="focusable" />
+      <div class="modal-actions">
+        <button id="closeModalBtn" class="btn focusable">İptal</button>
+        <button id="saveSettingsBtn" class="btn focusable">Kaydet ve Yükle</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const video = document.getElementById('videoPlayer');
+    const channelListEl = document.getElementById('channelList');
+    const statusBadge = document.getElementById('statusBadge');
+    const settingsModal = document.getElementById('settingsModal');
+    let hls = null;
+    let channels = [];
+    let currentFocusIndex = 0;
+
+    const demoChannels = [
+      { name: 'TRT 1 HD', url: 'https://tv-trt1.medya.trt.com.tr/master.m3u8' },
+      { name: 'TRT Haber', url: 'https://tv-trthaber.medya.trt.com.tr/master.m3u8' },
+      { name: 'TRT Spor', url: 'https://tv-trtspor.medya.trt.com.tr/master.m3u8' }
+    ];
+
+    function setStatus(text) {
+      statusBadge.textContent = text;
+    }
+
+    function playStream(url, title) {
+      if (!url) return;
+      setStatus('Yükleniyor: ' + title);
+      if (hls) {
+        hls.destroy();
+        hls = null;
+      }
+      if (url.includes('.m3u8') && Hls.isSupported()) {
+        hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+        hls.loadSource(url);
+        hls.attachMedia(video);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          video.play().catch(() => {});
+          setStatus('Yayında: ' + title);
+        });
+        hls.on(Hls.Events.ERROR, (_, data) => {
+          if (data.fatal) setStatus('Yayın hatası');
+        });
+      } else {
+        video.src = url;
+        video.play().catch(() => {});
+        setStatus('Yayında: ' + title);
+      }
+    }
+
+    function renderChannels(list) {
+      channels = list;
+      channelListEl.innerHTML = '';
+      list.forEach((ch, idx) => {
+        const div = document.createElement('div');
+        div.className = 'channel-item focusable';
+        div.textContent = (idx + 1) + '. ' + ch.name;
+        div.tabIndex = 0;
+        div.onclick = () => {
+          document.querySelectorAll('.channel-item').forEach(el => el.classList.remove('active'));
+          div.classList.add('active');
+          playStream(ch.url, ch.name);
+        };
+        channelListEl.appendChild(div);
+      });
+      if (list.length > 0) {
+        const first = channelListEl.firstElementChild;
+        first.focus();
+      }
+    }
+
+    function parseM3U(text) {
+      const lines = text.split(/\r?\n/);
+      const parsed = [];
+      let currentName = '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('#EXTINF:')) {
+          const commaIdx = trimmed.lastIndexOf(',');
+          currentName = commaIdx !== -1 ? trimmed.slice(commaIdx + 1).trim() : 'Kanal';
+        } else if (trimmed && !trimmed.startsWith('#')) {
+          parsed.push({ name: currentName || 'Kanal', url: trimmed });
+          currentName = '';
+        }
+      }
+      return parsed;
+    }
+
+    async function loadPlaylist() {
+      const cfg = JSON.parse(localStorage.getItem('iptv_cfg') || '{}');
+      document.getElementById('xtreamHost').value = cfg.host || '';
+      document.getElementById('xtreamUser').value = cfg.user || '';
+      document.getElementById('xtreamPass').value = cfg.pass || '';
+      document.getElementById('directM3u').value = cfg.m3u || '';
+
+      try {
+        if (cfg.m3u) {
+          setStatus('M3U listesi alınıyor...');
+          const res = await fetch(cfg.m3u);
+          const text = await res.text();
+          const parsed = parseM3U(text);
+          if (parsed.length) return renderChannels(parsed);
+        }
+        if (cfg.host && cfg.user && cfg.pass) {
+          setStatus('Xtream kanalları çekiliyor...');
+          const cleanHost = cfg.host.replace(/\/+$/, '');
+          const apiUrl = `${cleanHost}/player_api.php?username=${encodeURIComponent(cfg.user)}&password=${encodeURIComponent(cfg.pass)}&action=get_live_streams`;
+          const res = await fetch(apiUrl);
+          const data = await res.json();
+          if (Array.isArray(data) && data.length) {
+            const mapped = data.map(item => ({
+              name: item.name || 'Kanal',
+              url: `${cleanHost}/live/${cfg.user}/${cfg.pass}/${item.stream_id}.m3u8`
+            }));
+            return renderChannels(mapped);
+          }
+        }
+      } catch (err) {
+        setStatus('Liste alınamadı, varsayılan liste açıldı');
+      }
+      renderChannels(demoChannels);
+    }
+
+    document.getElementById('openSettingsBtn').onclick = () => {
+      settingsModal.classList.add('open');
+      document.getElementById('xtreamHost').focus();
+    };
+    document.getElementById('closeModalBtn').onclick = () => {
+      settingsModal.classList.remove('open');
+      document.querySelector('.channel-item')?.focus();
+    };
+    document.getElementById('saveSettingsBtn').onclick = () => {
+      const cfg = {
+        host: document.getElementById('xtreamHost').value.trim(),
+        user: document.getElementById('xtreamUser').value.trim(),
+        pass: document.getElementById('xtreamPass').value.trim(),
+        m3u: document.getElementById('directM3u').value.trim()
+      };
+      localStorage.setItem('iptv_cfg', JSON.stringify(cfg));
+      settingsModal.classList.remove('open');
+      loadPlaylist();
+    };
+
+    // Android TV D-Pad ve Enter desteği
+    document.addEventListener('keydown', (e) => {
+      const items = Array.from(document.querySelectorAll('.channel-item'));
+      if (settingsModal.classList.contains('open')) {
+        if (e.key === 'Escape' || e.keyCode === 4) {
+          e.preventDefault();
+          settingsModal.classList.remove('open');
+        }
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        currentFocusIndex = Math.min(items.length - 1, currentFocusIndex + 1);
+        items[currentFocusIndex]?.focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        currentFocusIndex = Math.max(0, currentFocusIndex - 1);
+        items[currentFocusIndex]?.focus();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        document.getElementById('openSettingsBtn').focus();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        items[currentFocusIndex]?.focus();
+      } else if (e.key === 'Enter') {
+        if (document.activeElement && document.activeElement.classList.contains('channel-item')) {
+          e.preventDefault();
+          document.activeElement.click();
+        }
+      }
+    });
+
+    loadPlaylist();
+  </script>
+</body>
+</html>
